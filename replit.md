@@ -1,6 +1,6 @@
-# [Project name]
+# 3D Open World
 
-_Replace the heading above with the project's name, and this line with one sentence describing what this app does for users._
+A browser-based 3D open world explorer with realistic procedural terrain, dynamic sky, volumetric clouds, and free first-person exploration.
 
 ## Run & Operate
 

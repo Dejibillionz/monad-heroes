@@ -1,0 +1,27 @@
+kind = "web"
+previewPath = "/"
+title = "3D Open World"
+version = "1.0.0"
+id = "artifacts/open-world"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 23217
+
+[services.development]
+run = "pnpm --filter @workspace/open-world run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/open-world", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/open-world/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "23217"
+BASE_PATH = "/"

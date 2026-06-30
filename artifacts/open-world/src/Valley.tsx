@@ -76,10 +76,10 @@ export function Valley() {
 
   return (
     <group>
-      {/* Desert floor */}
+      {/* Desert floor — sits clearly above the terrain mesh to prevent Z-fighting */}
       <mesh
         geometry={floorGeo}
-        position={[VALLEY_CENTER_X, VALLEY_FLOOR_Y + 0.15, VALLEY_CENTER_Z]}
+        position={[VALLEY_CENTER_X, VALLEY_FLOOR_Y + 0.6, VALLEY_CENTER_Z]}
         receiveShadow
       >
         <meshStandardMaterial vertexColors roughness={0.97} metalness={0} />

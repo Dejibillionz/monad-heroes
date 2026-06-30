@@ -2,7 +2,7 @@ import React, { useRef, useEffect } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { PointerLockControls } from '@react-three/drei';
 import * as THREE from 'three';
-import { getTerrainHeight } from './worldUtils';
+import { getTerrainHeight, VALLEY_CENTER_X, VALLEY_CENTER_Z, VALLEY_HALF_LENGTH, VALLEY_FLOOR_Y } from './worldUtils';
 
 interface PlayerProps {
   setIsLocked: (locked: boolean) => void;
@@ -50,20 +50,12 @@ export function Player({ setIsLocked }: PlayerProps) {
     };
   }, []);
 
-  // Initialize camera position
+  // Initialize camera at the south entrance of the desert valley
   useEffect(() => {
-    // Start somewhere interesting (0,0 might be deep water)
-    let startX = 0;
-    let startZ = 0;
-    let y = getTerrainHeight(startX, startZ);
-    // basic loop to find land
-    while (y < 2) {
-      startX += 50;
-      startZ += 50;
-      y = getTerrainHeight(startX, startZ);
-    }
-    
-    camera.position.set(startX, y + 2, startZ);
+    const spawnX = VALLEY_CENTER_X;
+    const spawnZ = VALLEY_CENTER_Z - VALLEY_HALF_LENGTH + 60; // just inside the entrance
+    const spawnY = VALLEY_FLOOR_Y + 2; // eye level above valley floor
+    camera.position.set(spawnX, spawnY, spawnZ);
   }, [camera]);
 
   useFrame((state, delta) => {

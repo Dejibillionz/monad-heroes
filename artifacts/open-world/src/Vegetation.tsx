@@ -1,6 +1,6 @@
 import React, { useMemo, useRef, useLayoutEffect } from 'react';
 import * as THREE from 'three';
-import { getTerrainHeight, WORLD_SIZE, WATER_LEVEL } from './worldUtils';
+import { getTerrainHeight, WORLD_SIZE, WATER_LEVEL, isInValley } from './worldUtils';
 
 // Seeded pseudo-random to avoid Math.random in render and ensure stable output
 function seededRand(seed: number): () => number {
@@ -54,6 +54,7 @@ export function Vegetation() {
     const leafColors: THREE.Color[] = [];
     const trunkColors: THREE.Color[] = [];
     const matrices = buildInstances(TREE_COUNT, 42, (x, z, y, r) => {
+      if (isInValley(x, z)) return null;
       if (y <= WATER_LEVEL + 4 || y >= 46) return null;
       const slope = Math.abs(y - getTerrainHeight(x + 2, z));
       if (slope >= 1.5) return null;

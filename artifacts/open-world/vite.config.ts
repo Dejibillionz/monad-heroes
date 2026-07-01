@@ -72,6 +72,15 @@ export default defineConfig({
     fs: {
       strict: true,
     },
+    proxy: {
+      // The Replit proxy routes all requests through this Vite dev server.
+      // Forward API calls to the Express API server running on its own port.
+      '/api-server/api': {
+        target: `http://localhost:${process.env.API_SERVER_PORT ?? 8080}`,
+        changeOrigin: true,
+        // Keep path as-is; Express is mounted at /api-server/api too
+      },
+    },
   },
   preview: {
     port,

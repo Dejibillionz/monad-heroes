@@ -6,6 +6,7 @@ import { Vegetation } from './Vegetation';
 import { Water } from './Water';
 import { Player } from './Player';
 import { Valley } from './Valley';
+import { Statues } from './Statues';
 import { Stats } from '@react-three/drei';
 
 function App() {
@@ -21,6 +22,7 @@ function App() {
         <Atmosphere />
         <Terrain />
         <Valley />
+        <Statues />
         <Vegetation />
         <Water />
         <Player setIsLocked={setIsLocked} />

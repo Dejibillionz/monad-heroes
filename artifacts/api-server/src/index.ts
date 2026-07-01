@@ -1,25 +1,23 @@
-import app from "./app";
-import { logger } from "./lib/logger";
+import { createServer } from 'http';
+import app from './app.js';
+import { logger } from './lib/logger.js';
+import { broadcastVoxel } from './statueStore.js';
+import { setVoxelCallback, startListener } from './monad/listener.js';
 
-const rawPort = process.env["PORT"];
-
-if (!rawPort) {
-  throw new Error(
-    "PORT environment variable is required but was not provided.",
-  );
-}
+const rawPort = process.env['PORT'];
+if (!rawPort) throw new Error('PORT environment variable is required');
 
 const port = Number(rawPort);
+const httpServer = createServer(app);
 
-if (Number.isNaN(port) || port <= 0) {
-  throw new Error(`Invalid PORT value: "${rawPort}"`);
-}
+// Wire Monad listener → SSE broadcast
+setVoxelCallback(broadcastVoxel);
+startListener();
 
-app.listen(port, (err) => {
+httpServer.listen(port, (err?: Error) => {
   if (err) {
-    logger.error({ err }, "Error listening on port");
+    logger.error({ err }, 'Error listening on port');
     process.exit(1);
   }
-
-  logger.info({ port }, "Server listening");
+  logger.info({ port }, 'Server listening');
 });

@@ -118,7 +118,7 @@ function StatueModel({ x, z, progress }: { x: number; z: number; progress: numbe
     <primitive
       object={clonedScene}
       position={[x, posY, z]}
-      rotation={[0, Math.PI, 0]}
+      rotation={[0, Math.PI / 2, 0]}
       scale={scale}
       castShadow
       receiveShadow

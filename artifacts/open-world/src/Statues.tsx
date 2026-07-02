@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useMemo } from 'react';
 import { useGLTF } from '@react-three/drei';
+import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { VALLEY_FLOOR_Y } from './worldUtils';
 
@@ -140,6 +141,78 @@ function StatueModel({ x, z, progress }: { x: number; z: number; progress: numbe
   );
 }
 
+// ─── Completion beam (golden light pillar when a statue finishes) ──────────
+
+const BEAM_DURATION = 4.0; // seconds
+
+function CompletionBeam({ x, z }: { x: number; z: number }) {
+  const beamRef    = useRef<THREE.Mesh>(null);
+  const glowRef    = useRef<THREE.Mesh>(null);
+  const lightRef   = useRef<THREE.PointLight>(null);
+  const startedAt  = useRef(performance.now() / 1000);
+
+  useFrame(() => {
+    const elapsed = performance.now() / 1000 - startedAt.current;
+    const t       = Math.min(elapsed / BEAM_DURATION, 1);       // 0 → 1
+    const fade    = 1 - t;                                       // 1 → 0
+    const eased   = 1 - (1 - t) * (1 - t);                     // ease-in
+
+    if (beamRef.current) {
+      const mat = beamRef.current.material as THREE.MeshBasicMaterial;
+      mat.opacity             = fade * 0.85;
+      beamRef.current.scale.y = 1 + eased * 2;   // beam stretches upward
+    }
+    if (glowRef.current) {
+      const mat = glowRef.current.material as THREE.MeshBasicMaterial;
+      mat.opacity             = fade * 0.6;
+      glowRef.current.scale.x = 1 + eased * 1.5;
+      glowRef.current.scale.z = 1 + eased * 1.5;
+    }
+    if (lightRef.current) {
+      lightRef.current.intensity = fade * 12;
+    }
+  });
+
+  const BEAM_HEIGHT = 120;
+
+  return (
+    <group position={[x, MODEL_BASE_Y, z]}>
+      {/* Vertical light pillar */}
+      <mesh ref={beamRef} position={[0, BEAM_HEIGHT / 2, 0]}>
+        <cylinderGeometry args={[1.2, 2.5, BEAM_HEIGHT, 12, 1, true]} />
+        <meshBasicMaterial
+          color="#ffe066"
+          transparent
+          opacity={0.85}
+          side={THREE.DoubleSide}
+          blending={THREE.AdditiveBlending}
+          depthWrite={false}
+        />
+      </mesh>
+      {/* Base glow ring */}
+      <mesh ref={glowRef} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.2, 0]}>
+        <ringGeometry args={[3, 10, 32]} />
+        <meshBasicMaterial
+          color="#ffcc00"
+          transparent
+          opacity={0.6}
+          blending={THREE.AdditiveBlending}
+          depthWrite={false}
+          side={THREE.DoubleSide}
+        />
+      </mesh>
+      {/* Point light to illuminate surrounding geometry */}
+      <pointLight
+        ref={lightRef}
+        color="#ffd060"
+        intensity={12}
+        distance={80}
+        decay={2}
+      />
+    </group>
+  );
+}
+
 // ─── Polling + session-aware progress tracking ─────────────────────────────
 //
 // We only track the CURRENTLY ACTIVE statue in this browser session.
@@ -151,9 +224,17 @@ function StatueModel({ x, z, progress }: { x: number; z: number; progress: numbe
 //
 const API_BASE = `${window.location.origin}/api-server/api`;
 
+// Each entry: { id: unique key, slotIdx } — rendered until BEAM_DURATION elapses
+interface BeamEntry { id: number; slotIdx: number }
+let beamIdCounter = 0;
+
 export function Statues() {
   // Per-slot progress for this session (0 = empty, 1 = complete)
   const [slotProgress, setSlotProgress] = useState<number[]>(new Array(N).fill(0));
+  const prevProgressRef = useRef<number[]>(new Array(N).fill(0));
+
+  // Active completion beams
+  const [beams, setBeams] = useState<BeamEntry[]>([]);
 
   // The statueIndex we are currently watching build
   const currentStatueRef = useRef<number | null>(null);

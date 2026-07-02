@@ -1,4 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useMemo } from 'react';
+import { useGLTF } from '@react-three/drei';
+import { useThree } from '@react-three/fiber';
+import * as THREE from 'three';
 import { VALLEY_FLOOR_Y } from './worldUtils';
 
 interface PlacedVoxel {
@@ -6,13 +9,21 @@ interface PlacedVoxel {
   voxel: { x: number; y: number; z: number };
 }
 
-const VOXEL_SCALE = 2.0;
 const POLL_MS = 1000;
 
-// Pedestal height in world units (plinth + step + column + cap)
+// Pedestal dimensions — must match the Pedestal component below
 const PEDESTAL_HEIGHT = 6.3;
 
-// All statue slot positions — must match statueBuilder.ts STATUE_SLOTS
+// World Y where the model base sits (top of pedestal)
+const MODEL_BASE_Y = VALLEY_FLOOR_Y + 0.6 + PEDESTAL_HEIGHT;
+
+// How tall the model should be in world units
+const TARGET_HEIGHT = 22;
+
+// Total voxels per statue (mirrors voxelShape.ts generateShape output)
+const TOTAL_VOXELS = 115;
+
+// Statue positions — must match statueBuilder.ts STATUE_SLOTS
 const STATUE_SLOTS = [
   { wx: 700, wz: -900 },
   { wx: 700, wz: -500 },
@@ -22,62 +33,120 @@ const STATUE_SLOTS = [
   { wx: 700, wz: 1100 },
 ];
 
-const STATUE_COLORS = [
-  '#b09070',
-  '#8090a0',
-  '#a08060',
-  '#707880',
-  '#c0a080',
-  '#906858',
-];
-const statueColor = (index: number) =>
-  STATUE_COLORS[(index - 1) % STATUE_COLORS.length];
-
-const API_BASE = `${window.location.origin}/api-server/api`;
+// Kick off preloading as soon as this module is imported (uses the Draco
+// decoder path already set in main.tsx via useGLTF.setDecoderPath)
+useGLTF.preload('/models/statue.glb');
 
 // ─── Marble Pedestal ──────────────────────────────────────────────────────────
-// Classical 4-tier design: wide plinth → step → column → top cornice
-// Inspired by a formal marble museum pedestal.
 function Pedestal({ x, z }: { x: number; z: number }) {
-  const baseY = VALLEY_FLOOR_Y + 0.6; // world Y at the valley floor
-
-  // Marble: warm off-white, slightly polished
-  const marbleProps = {
-    color: '#ede9df' as const,
-    roughness: 0.3,
-    metalness: 0.03,
-  };
-
+  const baseY = VALLEY_FLOOR_Y + 0.6;
+  const mp = { color: '#ede9df' as const, roughness: 0.3, metalness: 0.03 };
   return (
     <group position={[x, baseY, z]}>
-      {/* Tier 1 — Bottom plinth (widest, flat) */}
+      {/* Tier 1 — wide bottom plinth */}
       <mesh position={[0, 0.6, 0]} castShadow receiveShadow>
         <boxGeometry args={[12, 1.2, 12]} />
-        <meshStandardMaterial {...marbleProps} />
+        <meshStandardMaterial {...mp} />
       </mesh>
-
-      {/* Tier 2 — Transition step */}
+      {/* Tier 2 — transition step */}
       <mesh position={[0, 1.6, 0]} castShadow receiveShadow>
         <boxGeometry args={[9.5, 0.8, 9.5]} />
-        <meshStandardMaterial {...marbleProps} color="#e8e4da" roughness={0.28} metalness={0.03} />
+        <meshStandardMaterial {...mp} color="#e8e4da" roughness={0.28} />
       </mesh>
-
-      {/* Tier 3 — Main column body (tallest section) */}
+      {/* Tier 3 — main column */}
       <mesh position={[0, 3.75, 0]} castShadow receiveShadow>
         <boxGeometry args={[7.5, 3.5, 7.5]} />
-        <meshStandardMaterial {...marbleProps} color="#f2efe6" roughness={0.32} metalness={0.02} />
+        <meshStandardMaterial {...mp} color="#f2efe6" roughness={0.32} />
       </mesh>
-
-      {/* Tier 4 — Top cornice cap (wider than column, thin) */}
+      {/* Tier 4 — top cornice cap */}
       <mesh position={[0, 5.9, 0]} castShadow receiveShadow>
         <boxGeometry args={[10, 0.8, 10]} />
-        <meshStandardMaterial {...marbleProps} color="#e8e4da" roughness={0.25} metalness={0.03} />
+        <meshStandardMaterial {...mp} color="#e8e4da" roughness={0.25} />
       </mesh>
     </group>
   );
 }
 
-// ─── Statues ──────────────────────────────────────────────────────────────────
+// ─── 3D Statue (GLB, Draco-compressed) ───────────────────────────────────────
+//
+// The model is revealed from bottom to top as blocks arrive.
+// A per-instance THREE.Plane clip plane (in world space) handles the reveal:
+//   plane normal = (0, -1, 0), constant = revealY
+//   → visible where: dot((0,-1,0), P) + revealY >= 0  →  P.y <= revealY
+// So increasing revealY from MODEL_BASE_Y → MODEL_BASE_Y+TARGET_HEIGHT
+// progressively exposes the full model.
+//
+function StatueModel({
+  x,
+  z,
+  progress,
+}: {
+  x: number;
+  z: number;
+  progress: number;
+}) {
+  const { scene } = useGLTF('/models/statue.glb');
+  const { gl } = useThree();
+
+  // Clone so every slot gets an independent Three.js object graph
+  const clonedScene = useMemo(() => scene.clone(true), [scene]);
+
+  // One clip plane per instance — defined in world space
+  const clipPlane = useMemo(
+    () => new THREE.Plane(new THREE.Vector3(0, -1, 0), MODEL_BASE_Y),
+    [],
+  );
+
+  // Enable per-material (local) clipping on the renderer
+  useEffect(() => {
+    gl.localClippingEnabled = true;
+  }, [gl]);
+
+  // Derive scale & Y position from the model's own bounding box so it fits
+  // exactly between MODEL_BASE_Y and MODEL_BASE_Y + TARGET_HEIGHT
+  const { scale, posY } = useMemo(() => {
+    const box = new THREE.Box3().setFromObject(clonedScene);
+    const modelH = box.max.y - box.min.y;
+    const s = modelH > 0 ? TARGET_HEIGHT / modelH : 1;
+    // Shift up so the model's lowest point touches the pedestal top
+    const py = MODEL_BASE_Y - box.min.y * s;
+    return { scale: s, posY: py };
+  }, [clonedScene]);
+
+  // Attach the clip plane to every mesh material in this clone
+  useEffect(() => {
+    clonedScene.traverse((child) => {
+      if (!(child instanceof THREE.Mesh)) return;
+      const apply = (mat: THREE.Material) => {
+        mat.clippingPlanes = [clipPlane];
+        mat.clipShadows = true;
+        mat.needsUpdate = true;
+      };
+      Array.isArray(child.material)
+        ? child.material.forEach(apply)
+        : child.material && apply(child.material);
+    });
+  }, [clonedScene, clipPlane]);
+
+  // Slide the clip plane upward as more blocks arrive
+  useEffect(() => {
+    clipPlane.constant = MODEL_BASE_Y + progress * TARGET_HEIGHT;
+  }, [progress, clipPlane]);
+
+  return (
+    <primitive
+      object={clonedScene}
+      position={[x, posY, z]}
+      scale={scale}
+      castShadow
+      receiveShadow
+    />
+  );
+}
+
+// ─── Poll + Render ────────────────────────────────────────────────────────────
+const API_BASE = `${window.location.origin}/api-server/api`;
+
 export function Statues() {
   const [voxels, setVoxels] = useState<PlacedVoxel[]>([]);
   const sinceRef   = useRef(-1);
@@ -105,14 +174,11 @@ export function Statues() {
           } else if (data.voxels.length > 0) {
             setVoxels(prev => [...prev, ...data.voxels]);
           }
-          if (mountedRef.current) {
-            sinceRef.current = data.nextSince;
-          }
+          if (mountedRef.current) sinceRef.current = data.nextSince;
         }
       } catch (err: unknown) {
         if (err instanceof Error && err.name === 'AbortError') return;
       }
-
       if (mountedRef.current) {
         timerRef.current = setTimeout(() => poll(signal), POLL_MS);
       }
@@ -120,7 +186,6 @@ export function Statues() {
 
     const controller = new AbortController();
     poll(controller.signal);
-
     return () => {
       mountedRef.current = false;
       controller.abort();
@@ -128,27 +193,29 @@ export function Statues() {
     };
   }, []);
 
+  // Tally how many voxels have arrived per statueIndex (1-based)
+  const progressByStatue = useMemo(() => {
+    const counts = new Map<number, number>();
+    for (const pv of voxels) {
+      counts.set(pv.statueIndex, (counts.get(pv.statueIndex) ?? 0) + 1);
+    }
+    return counts;
+  }, [voxels]);
+
   return (
     <group>
-      {/* Pedestals — always present at every slot */}
-      {STATUE_SLOTS.map((slot, i) => (
-        <Pedestal key={`pedestal-${i}`} x={slot.wx} z={slot.wz} />
-      ))}
-
-      {/* Voxels — grow on top of the pedestal */}
-      {voxels.map((pv, i) => {
-        const { x, y, z } = pv.voxel;
-        const worldY =
-          VALLEY_FLOOR_Y + 0.6 + PEDESTAL_HEIGHT + y * VOXEL_SCALE + VOXEL_SCALE / 2;
+      {STATUE_SLOTS.map((slot, i) => {
+        const statueIndex = i + 1;
+        const count = progressByStatue.get(statueIndex) ?? 0;
+        const progress = Math.min(count / TOTAL_VOXELS, 1);
         return (
-          <mesh key={i} position={[x, worldY, z]} castShadow receiveShadow>
-            <boxGeometry args={[VOXEL_SCALE, VOXEL_SCALE, VOXEL_SCALE]} />
-            <meshStandardMaterial
-              color={statueColor(pv.statueIndex)}
-              roughness={0.85}
-              metalness={0.05}
-            />
-          </mesh>
+          <group key={i}>
+            <Pedestal x={slot.wx} z={slot.wz} />
+            {/* Only mount the model once at least one block has landed */}
+            {progress > 0 && (
+              <StatueModel x={slot.wx} z={slot.wz} progress={progress} />
+            )}
+          </group>
         );
       })}
     </group>

@@ -82,7 +82,21 @@ function Pedestal({ x, z, progress }: { x: number; z: number; progress: number }
 
 function StatueModel({ x, z, progress }: { x: number; z: number; progress: number }) {
   const { scene } = useGLTF('/models/statue.glb');
-  const clonedScene = useMemo(() => scene.clone(true), [scene]);
+  const clonedScene = useMemo(() => {
+    const clone = scene.clone(true);
+    // Deep-clone every material so instances don't share material objects.
+    // Without this, applying a clip plane on one instance overwrites the
+    // shared material on all other instances.
+    clone.traverse((child) => {
+      if (!(child instanceof THREE.Mesh)) return;
+      if (Array.isArray(child.material)) {
+        child.material = child.material.map((m: THREE.Material) => m.clone());
+      } else if (child.material) {
+        child.material = child.material.clone();
+      }
+    });
+    return clone;
+  }, [scene]);
 
   const clipPlane = useMemo(
     () => new THREE.Plane(new THREE.Vector3(0, -1, 0), MODEL_BASE_Y),

@@ -80,6 +80,7 @@ function App() {
           antialias: true,
           powerPreference: 'high-performance',
           failIfMajorPerformanceCaveat: false,
+          localClippingEnabled: true,
         }}
       >
         <Suspense fallback={null}>

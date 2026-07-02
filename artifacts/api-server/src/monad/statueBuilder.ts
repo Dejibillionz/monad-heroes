@@ -10,14 +10,14 @@ export interface PlacedVoxel {
 }
 
 // Pre-defined statue positions inside the valley (world coords).
-// Each statue is placed at a different spot along the valley length.
+// 2 rows of 3 at the valley entrance — player spawns at z≈-1340 facing +Z.
 const STATUE_SLOTS = [
-  { wx: 700, wz: -900 },
-  { wx: 700, wz: -500 },
-  { wx: 700, wz: -100 },
-  { wx: 700, wz:  300 },
-  { wx: 700, wz:  700 },
-  { wx: 700, wz: 1100 },
+  { wx: 550, wz: -1230 }, // front-left
+  { wx: 700, wz: -1230 }, // front-center
+  { wx: 850, wz: -1230 }, // front-right
+  { wx: 550, wz: -1060 }, // back-left
+  { wx: 700, wz: -1060 }, // back-center
+  { wx: 850, wz: -1060 }, // back-right
 ];
 
 let statueIndex = 0;

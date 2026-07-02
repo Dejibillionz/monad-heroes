@@ -25,14 +25,16 @@ const TARGET_HEIGHT = 22;
 // Total voxels per statue (mirrors voxelShape.ts generateShape output)
 const TOTAL_VOXELS = 115;
 
-// Statue positions — must match statueBuilder.ts STATUE_SLOTS
+// Statue positions — 2 rows of 3 at the valley entrance, must match statueBuilder.ts
+// Player spawns at z≈-1340 facing +Z, so these sit right at the beginning.
+// Left/center/right spread across the valley (X: 400-1000), two rows deep.
 const STATUE_SLOTS = [
-  { wx: 700, wz: -900 },
-  { wx: 700, wz: -500 },
-  { wx: 700, wz: -100 },
-  { wx: 700, wz:  300 },
-  { wx: 700, wz:  700 },
-  { wx: 700, wz: 1100 },
+  { wx: 550, wz: -1230 }, // front-left
+  { wx: 700, wz: -1230 }, // front-center
+  { wx: 850, wz: -1230 }, // front-right
+  { wx: 550, wz: -1060 }, // back-left
+  { wx: 700, wz: -1060 }, // back-center
+  { wx: 850, wz: -1060 }, // back-right
 ];
 
 // Kick off preloading as soon as this module is imported (uses the Draco
@@ -139,6 +141,7 @@ function StatueModel({
     <primitive
       object={clonedScene}
       position={[x, posY, z]}
+      rotation={[0, Math.PI, 0]}
       scale={scale}
       castShadow
       receiveShadow

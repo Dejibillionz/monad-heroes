@@ -7,6 +7,8 @@ import { VALLEY_FLOOR_Y } from './worldUtils';
 interface PlacedVoxel {
   statueIndex: number;
   voxel: { x: number; y: number; z: number };
+  placedCount: number;
+  total: number;
 }
 
 const POLL_MS = 1000;
@@ -193,21 +195,40 @@ export function Statues() {
     };
   }, []);
 
-  // Tally how many voxels have arrived per statueIndex (1-based)
-  const progressByStatue = useMemo(() => {
-    const counts = new Map<number, number>();
+  // statueIndex is a global counter (1, 2, 3 ... ∞).
+  // Slot mapping: slotIndex = (statueIndex - 1) % STATUE_SLOTS.length
+  // Per slot, keep only the LATEST statueIndex and use placedCount/total for progress.
+  const progressBySlot = useMemo(() => {
+    // slot → { latestStatueIndex, maxPlacedCount, total }
+    const slotState = new Map<number, { latestIdx: number; maxPlaced: number; total: number }>();
+
     for (const pv of voxels) {
-      counts.set(pv.statueIndex, (counts.get(pv.statueIndex) ?? 0) + 1);
+      const slotIdx = (pv.statueIndex - 1) % STATUE_SLOTS.length;
+      const cur = slotState.get(slotIdx);
+      if (!cur || pv.statueIndex > cur.latestIdx) {
+        // New statue started on this slot — reset tracking
+        slotState.set(slotIdx, {
+          latestIdx: pv.statueIndex,
+          maxPlaced: pv.placedCount,
+          total: pv.total,
+        });
+      } else if (pv.statueIndex === cur.latestIdx && pv.placedCount > cur.maxPlaced) {
+        cur.maxPlaced = pv.placedCount;
+        cur.total = pv.total;
+      }
     }
-    return counts;
+
+    const result = new Map<number, number>();
+    for (const [slotIdx, { maxPlaced, total }] of slotState) {
+      result.set(slotIdx, total > 0 ? Math.min(maxPlaced / total, 1) : 0);
+    }
+    return result;
   }, [voxels]);
 
   return (
     <group>
       {STATUE_SLOTS.map((slot, i) => {
-        const statueIndex = i + 1;
-        const count = progressByStatue.get(statueIndex) ?? 0;
-        const progress = Math.min(count / TOTAL_VOXELS, 1);
+        const progress = progressBySlot.get(i) ?? 0;
         return (
           <group key={i}>
             <Pedestal x={slot.wx} z={slot.wz} />

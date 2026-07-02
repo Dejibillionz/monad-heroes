@@ -12,15 +12,14 @@ interface PlacedVoxel {
 
 const POLL_MS = 1000;
 
-const PEDESTAL_HEIGHT  = 6.3;
-const PEDESTAL_BOTTOM_Y = VALLEY_FLOOR_Y + 0.6;        // world Y at base of plinth
-const MODEL_BASE_Y     = PEDESTAL_BOTTOM_Y + PEDESTAL_HEIGHT; // world Y at top of pedestal
-const TARGET_HEIGHT    = 22;                            // statue height in world units
+const PEDESTAL_HEIGHT   = 6.3;
+const PEDESTAL_BOTTOM_Y = VALLEY_FLOOR_Y + 0.6;
+const MODEL_BASE_Y      = PEDESTAL_BOTTOM_Y + PEDESTAL_HEIGHT;
+const TARGET_HEIGHT     = 22;
 
-// First 25 % of blocks build the pedestal; remaining 75 % reveal the statue.
+// First 25 % of progress builds the pedestal; remaining 75 % reveals the statue.
 const PEDESTAL_FRACTION = 0.25;
 
-// Statue positions — 2 rows of 3 at the valley entrance, must match statueBuilder.ts
 const STATUE_SLOTS = [
   { wx: 550, wz: -1230 },
   { wx: 700, wz: -1230 },
@@ -30,22 +29,19 @@ const STATUE_SLOTS = [
   { wx: 850, wz: -1060 },
 ];
 
+const N = STATUE_SLOTS.length;
+
 useGLTF.preload('/models/statue.glb');
 
-// ─── helpers ────────────────────────────────────────────────────────────────
-
-/** Break an overall 0-1 progress value into pedestal (0-1) and statue (0-1) phases. */
 function splitProgress(overall: number) {
   const ped  = Math.min(overall / PEDESTAL_FRACTION, 1);
   const stat = Math.max(0, (overall - PEDESTAL_FRACTION) / (1 - PEDESTAL_FRACTION));
   return { pedestalProgress: ped, statueProgress: stat };
 }
 
-// ─── Marble Pedestal (builds bottom → top) ────────────────────────────────
+// ─── Marble Pedestal (reveals bottom → top via clip plane) ─────────────────
 
 function Pedestal({ x, z, progress }: { x: number; z: number; progress: number }) {
-  // Clip plane in world space: visible where y ≤ constant
-  // normal (0,-1,0), constant c → visible where -y + c ≥ 0 → y ≤ c
   const clipPlane = useMemo(
     () => new THREE.Plane(new THREE.Vector3(0, -1, 0), PEDESTAL_BOTTOM_Y),
     [],
@@ -62,11 +58,11 @@ function Pedestal({ x, z, progress }: { x: number; z: number; progress: number }
 
   return (
     <group position={[x, PEDESTAL_BOTTOM_Y, z]}>
-      <mesh position={[0, 0.6, 0]} castShadow receiveShadow>
+      <mesh position={[0, 0.6,  0]} castShadow receiveShadow>
         <boxGeometry args={[12, 1.2, 12]} />
         <meshStandardMaterial {...t1} />
       </mesh>
-      <mesh position={[0, 1.6, 0]} castShadow receiveShadow>
+      <mesh position={[0, 1.6,  0]} castShadow receiveShadow>
         <boxGeometry args={[9.5, 0.8, 9.5]} />
         <meshStandardMaterial {...t2} />
       </mesh>
@@ -74,7 +70,7 @@ function Pedestal({ x, z, progress }: { x: number; z: number; progress: number }
         <boxGeometry args={[7.5, 3.5, 7.5]} />
         <meshStandardMaterial {...t3} />
       </mesh>
-      <mesh position={[0, 5.9, 0]} castShadow receiveShadow>
+      <mesh position={[0, 5.9,  0]} castShadow receiveShadow>
         <boxGeometry args={[10, 0.8, 10]} />
         <meshStandardMaterial {...t2} />
       </mesh>
@@ -82,11 +78,10 @@ function Pedestal({ x, z, progress }: { x: number; z: number; progress: number }
   );
 }
 
-// ─── 3D Statue (GLB, reveals bottom → top) ────────────────────────────────
+// ─── 3D Statue (reveals bottom → top via clip plane) ──────────────────────
 
 function StatueModel({ x, z, progress }: { x: number; z: number; progress: number }) {
   const { scene } = useGLTF('/models/statue.glb');
-
   const clonedScene = useMemo(() => scene.clone(true), [scene]);
 
   const clipPlane = useMemo(
@@ -96,10 +91,9 @@ function StatueModel({ x, z, progress }: { x: number; z: number; progress: numbe
 
   const { scale, posY } = useMemo(() => {
     const box = new THREE.Box3().setFromObject(clonedScene);
-    const h = box.max.y - box.min.y;
-    const s = h > 0 ? TARGET_HEIGHT / h : 1;
-    const py = MODEL_BASE_Y - box.min.y * s;
-    return { scale: s, posY: py };
+    const h   = box.max.y - box.min.y;
+    const s   = h > 0 ? TARGET_HEIGHT / h : 1;
+    return { scale: s, posY: MODEL_BASE_Y - box.min.y * s };
   }, [clonedScene]);
 
   useEffect(() => {
@@ -107,8 +101,8 @@ function StatueModel({ x, z, progress }: { x: number; z: number; progress: numbe
       if (!(child instanceof THREE.Mesh)) return;
       const apply = (mat: THREE.Material) => {
         mat.clippingPlanes = [clipPlane];
-        mat.clipShadows = true;
-        mat.needsUpdate = true;
+        mat.clipShadows    = true;
+        mat.needsUpdate    = true;
       };
       Array.isArray(child.material)
         ? child.material.forEach(apply)
@@ -132,45 +126,97 @@ function StatueModel({ x, z, progress }: { x: number; z: number; progress: numbe
   );
 }
 
-// ─── Poll + Render ─────────────────────────────────────────────────────────
-
+// ─── Polling + session-aware progress tracking ─────────────────────────────
+//
+// We only track the CURRENTLY ACTIVE statue in this browser session.
+// Historical completed statues in the ring buffer are intentionally ignored
+// so that only ONE slot builds at a time — sequentially, in order.
+//
+// When a statue completes, its slot stays at 1.0 forever (within this session)
+// and the next slot begins building from 0.
+//
 const API_BASE = `${window.location.origin}/api-server/api`;
 
 export function Statues() {
-  const [voxels, setVoxels] = useState<PlacedVoxel[]>([]);
-  const sinceRef   = useRef(-1);
-  const timerRef   = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const mountedRef = useRef(true);
+  // Per-slot progress for this session (0 = empty, 1 = complete)
+  const [slotProgress, setSlotProgress] = useState<number[]>(new Array(N).fill(0));
 
-  // Never let slot progress decrease — once a tier is built it stays built
-  const slotMaxRef = useRef<number[]>(new Array(STATUE_SLOTS.length).fill(0));
+  // The statueIndex we are currently watching build
+  const currentStatueRef = useRef<number | null>(null);
+  const sinceRef         = useRef(-1);
+  const timerRef         = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef       = useRef(true);
 
   useEffect(() => {
     mountedRef.current = true;
 
     async function poll(signal: AbortSignal) {
       if (!mountedRef.current) return;
+
       try {
         const res = await fetch(
           `${API_BASE}/statues/updates?since=${sinceRef.current}`,
           { signal },
         );
+
         if (res.ok && mountedRef.current) {
           const data = await res.json() as {
             voxels: PlacedVoxel[];
             nextSince: number;
             resync?: boolean;
           };
-          if (data.resync) {
-            setVoxels(data.voxels);
-          } else if (data.voxels.length > 0) {
-            setVoxels(prev => [...prev, ...data.voxels]);
+
+          const batch = data.voxels;
+          sinceRef.current = data.nextSince;
+
+          if (batch.length > 0) {
+            // Detect API server restart: if the highest incoming statueIndex is
+            // far below what we've seen, the server has been reset — start fresh.
+            const maxInBatch = Math.max(...batch.map(pv => pv.statueIndex));
+            const isReset =
+              currentStatueRef.current !== null &&
+              maxInBatch < currentStatueRef.current - N;
+
+            if (isReset || data.resync) {
+              currentStatueRef.current = null;
+            }
+
+            // Advance to the highest statueIndex seen so far
+            if (
+              currentStatueRef.current === null ||
+              maxInBatch > currentStatueRef.current
+            ) {
+              currentStatueRef.current = maxInBatch;
+            }
+
+            const currentIdx = currentStatueRef.current!;
+            const currentSlot = (currentIdx - 1) % N;
+
+            // Compute the best progress for the current statue from this batch
+            let maxPlaced = 0;
+            let total = 115;
+            for (const pv of batch) {
+              if (pv.statueIndex === currentIdx && pv.placedCount > maxPlaced) {
+                maxPlaced = pv.placedCount;
+                total     = pv.total;
+              }
+            }
+
+            if (maxPlaced > 0) {
+              const progress = Math.min(maxPlaced / total, 1);
+              setSlotProgress(prev => {
+                if (progress <= prev[currentSlot]) return prev; // no change
+                const next = [...prev];
+                next[currentSlot] = progress;
+                return next;
+              });
+            }
           }
-          if (mountedRef.current) sinceRef.current = data.nextSince;
         }
       } catch (err: unknown) {
         if (err instanceof Error && err.name === 'AbortError') return;
       }
+
       if (mountedRef.current) {
         timerRef.current = setTimeout(() => poll(signal), POLL_MS);
       }
@@ -185,42 +231,11 @@ export function Statues() {
     };
   }, []);
 
-  // Compute per-slot overall progress (0–1) from the ring-buffer snapshot.
-  // statueIndex is a global counter; slot = (statueIndex - 1) % N
-  const slotProgress = useMemo(() => {
-    const slotState = new Map<number, { latestIdx: number; maxPlaced: number; total: number }>();
-
-    for (const pv of voxels) {
-      const slotIdx = (pv.statueIndex - 1) % STATUE_SLOTS.length;
-      const cur = slotState.get(slotIdx);
-      if (!cur || pv.statueIndex > cur.latestIdx) {
-        slotState.set(slotIdx, {
-          latestIdx: pv.statueIndex,
-          maxPlaced: pv.placedCount,
-          total: pv.total,
-        });
-      } else if (pv.statueIndex === cur.latestIdx && pv.placedCount > cur.maxPlaced) {
-        cur.maxPlaced = pv.placedCount;
-        cur.total = pv.total;
-      }
-    }
-
-    const result: number[] = slotMaxRef.current.slice(); // start from stored max
-    for (const [slotIdx, { maxPlaced, total }] of slotState) {
-      const p = total > 0 ? Math.min(maxPlaced / total, 1) : 0;
-      if (p > result[slotIdx]) {
-        result[slotIdx] = p;
-        slotMaxRef.current[slotIdx] = p;
-      }
-    }
-    return result;
-  }, [voxels]);
-
   return (
     <group>
       {STATUE_SLOTS.map((slot, i) => {
         const overall = slotProgress[i];
-        if (overall <= 0) return null; // nothing shown until first block lands
+        if (overall <= 0) return null;
 
         const { pedestalProgress, statueProgress } = splitProgress(overall);
         return (

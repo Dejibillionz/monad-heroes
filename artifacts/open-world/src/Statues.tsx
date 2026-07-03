@@ -326,6 +326,28 @@ export function Statues() {
     };
   }, []);
 
+  // Detect 0→1 transitions and fire a completion beam for each
+  useEffect(() => {
+    const newBeams: BeamEntry[] = [];
+    for (let i = 0; i < N; i++) {
+      if (slotProgress[i] >= 1 && prevProgressRef.current[i] < 1) {
+        newBeams.push({ id: beamIdCounter++, slotIdx: i });
+      }
+    }
+    prevProgressRef.current = [...slotProgress];
+
+    if (newBeams.length === 0) return;
+    setBeams(prev => [...prev, ...newBeams]);
+
+    // Remove each beam after it finishes animating
+    const timer = setTimeout(() => {
+      const ids = new Set(newBeams.map(b => b.id));
+      setBeams(prev => prev.filter(b => !ids.has(b.id)));
+    }, (BEAM_DURATION + 0.2) * 1000);
+
+    return () => clearTimeout(timer);
+  }, [slotProgress]);
+
   return (
     <group>
       {STATUE_SLOTS.map((slot, i) => {
@@ -340,6 +362,14 @@ export function Statues() {
               <StatueModel x={slot.wx} z={slot.wz} progress={statueProgress} />
             )}
           </group>
+        );
+      })}
+
+      {/* Completion beams — one per slot that just hit 1.0 */}
+      {beams.map(beam => {
+        const slot = STATUE_SLOTS[beam.slotIdx];
+        return (
+          <CompletionBeam key={beam.id} x={slot.wx} z={slot.wz} />
         );
       })}
     </group>
